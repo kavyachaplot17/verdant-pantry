@@ -21,4 +21,10 @@ This project originally started from the public Codebasics AI Shopping Agent exa
 ## Schema & Order Preservation
 
 - The SQLite schema (`products`, `reviews`, `orders`) is preserved unchanged.
-- Seeding uses deterministic primary keys (`id`) and `ON CONFLICT(id) DO UPDATE` upserts for `products` and `reviews` without `DELETE` or `REPLACE` statements, ensuring repeated runs of `python -m src.setup_db` are idempotent and never alter or delete user records in `orders`.
+- Seeding uses deterministic primary keys (`id`) and `ON CONFLICT(id) DO UPDATE` upserts for `products` and `reviews` without `DELETE` or `REPLACE` statements on `products` or `orders`, ensuring repeated runs of `python -m src.setup_db` are idempotent and never alter or delete user records in `orders`.
+
+## Third-Party Dependencies & Attribution Notice
+
+- Runtime Python packages (`streamlit`, `langchain`, `langchain-groq`, `python-dotenv`, and transitive dependencies in `uv.lock`) are third-party open-source packages governed by their respective upstream licenses.
+- UI typography (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`) is loaded from Google Fonts under open-source font licenses (SIL Open Font License 1.1).
+- This project initially started from the Codebasics AI Shopping Agent tutorial (no `LICENSE` file in the upstream repository). Rewriting source files and replacing the dataset does not by itself establish legal clearance, sole ownership, or permission to redistribute any shared tutorial concepts.
