@@ -4,9 +4,14 @@ version = "0.1.0"
 description = "AI-powered organic grocery discovery and shopping concierge built with LangChain, GroqCloud, SQLite, and Streamlit."
 readme = "README.md"
 requires-python = ">=3.12"
+authors = [
+  { name = "Kavya Chaplot" }
+]
 dependencies = [
     "langchain>=1.5.0",
     "langchain-groq>=1.2.0",
     "python-dotenv>=1.2.4",
     "streamlit>=1.67.0",
 ]
+[project.urls]
+Repository = "https://github.com/kavyachaplot17/verdant-pantry"
