@@ -23,3 +23,6 @@ resources/store.db
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local SQLite databases and backups
+resources/*.db

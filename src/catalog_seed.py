@@ -202,38 +202,116 @@ _RAW_CATALOG: List[Tuple[int, str, str, float, str, int, Tuple[float, ...]]] = [
     (168, "Pure Bourbon Vanilla Sugar", "sweeteners", 259.0, "Fine raw cane sugar cured with crushed whole vanilla pods.", 0, ()),
 ]
 
-_DEMO_NOTES_BY_SCORE = {
-    5.0: [
-        "Standout batch quality with clean aroma and fresh packaging.",
-        "Consistent texture and flavor; works reliably across daily recipes.",
-        "Noticeably fresher than standard shelf packs in this price bracket.",
+_DEMO_REVIEWER_NAMES: tuple[str, ...] = (
+    "Aarav Sharma",
+    "Priya Verma",
+    "Rohan Mehta",
+    "Ananya Gupta",
+    "Arjun Patel",
+    "Sneha Joshi",
+    "Aditya Singh",
+    "Neha Agarwal",
+    "Rahul Kulkarni",
+    "Isha Jain",
+    "Vikram Nair",
+    "Divya Iyer",
+    "Karthik Subramanian",
+    "Meera Krishnan",
+    "Siddharth Rao",
+    "Pooja Deshmukh",
+    "Nikhil Malhotra",
+    "Kavita Reddy",
+    "Varun Menon",
+    "Shruti Chatterjee",
+    "Amitabh Sen",
+    "Ritu Banerjee",
+    "Pranav Gokhale",
+    "Tanvi Bhardwaj",
+    "Manish Tiwari",
+    "Swati Mishra",
+    "Deepak Choudhary",
+    "Nandini Pillai",
+    "Harshvardhan Kapoor",
+    "Aishwarya Hegde",
+    "Gaurav Khanna",
+    "Simran Kaur",
+    "Abhishek Srivastava",
+    "Pallavi Saxena",
+    "Suresh Bhat",
+    "Lavanya Venkataraman",
+    "Kunal Bansal",
+    "Rashmi Deshpande",
+    "Vivek Shetty",
+    "Sonia Kapoor",
+    "Rajeshwar Prasad",
+    "Aditi Mukherjee",
+    "Tarun Chopra",
+    "Bhavna Trivedi",
+    "Mayank Chauhan",
+    "Keerthi Narayanan",
+    "Devansh Parekh",
+    "Shilpa Gokani",
+    "Yashwant Pawar",
+    "Aparna Ghosh",
+    "Sandeep Mahajan",
+    "Rekha Sundaram",
+    "Akash Pandey",
+    "Mitali Shah",
+    "Nitin Kulkarni",
+    "Gayatri Nambiar",
+    "Pankaj Dubey",
+    "Sonali Patwardhan",
+    "Harishankar Menon",
+    "Jhanvi Solanki",
+)
+
+_SAMPLE_NOTES = {
+    5: [
+        "Arrived well-sealed with fresh aroma and consistent texture.",
+        "Worked great in everyday cooking and stored cleanly.",
+        "Matched the description well; would pick up again.",
+        "Clean flavor and sturdy packaging for pantry storage.",
     ],
-    4.5: [
-        "Well-balanced flavor profile and sturdy resealable packaging.",
-        "Good value for the pack quality; performs nicely in cooking and bowls.",
-        "Clean ingredient list with dependable batch-to-batch consistency.",
-    ],
-    4.0: [
-        "Solid everyday pantry staple; meets expectations without fuss.",
-        "Pleasant taste and texture, though slightly pricier than basic options.",
+    4: [
+        "Solid pantry staple with good packaging.",
+        "Worked well in daily recipes with a mild, pleasant flavor.",
         "Reliable quality for regular home cooking.",
+        "Good value for the pack size and freshness.",
     ],
-    3.5: [
-        "Decent staple overall, though aroma is milder than premium picks.",
-        "Serviceable for baking and mixing, nothing extraordinary on its own.",
-        "Fair everyday option if bought within a budget.",
+    3: [
+        "Decent for basic cooking, though the aroma is fairly mild.",
+        "Acceptable overall, though nothing standout.",
+        "Needed a bit more seasoning in our dish.",
+        "Fine for occasional use, average texture.",
     ],
-    3.0: [
-        "Average flavor depth; works best when paired with stronger spices.",
-        "Packaging is basic and texture varies slightly between batches.",
-        "Acceptable backup option, though higher-rated alternatives exist.",
+    2: [
+        "Felt a little underwhelming compared with similar pantry items.",
+        "Texture was slightly uneven across the pack.",
+        "Flavor was flatter than expected for the price.",
     ],
-    2.5: [
-        "Underwhelming aroma for the price point; needs extra seasoning.",
-        "Slightly coarse or uneven texture compared with similar pantry items.",
-        "Mixed tasting result; likely better suited for occasional use.",
+    1: [
+        "Did not meet expectations for the price point.",
     ],
 }
+
+# Varied integer (1-5) rating profiles by offset within each 12-item category:
+# - 3 per category (42 total, 25%) have 3-4 reviews
+# - 3 per category (42 total, 25%) have 1-2 reviews
+# - 6 per category (84 total, 50%) have 0 reviews
+_VARIED_PROFILES_BY_OFFSET: tuple[tuple[int, ...], ...] = (
+    (5, 5, 5, 4),   # 0: 4 reviews (avg 4.75) — #1 stays 4.75
+    (5, 4, 3),      # 1: 3 reviews (avg 4.00)
+    (4, 3, 2, 4),   # 2: 4 reviews (avg 3.25)
+    (5, 4),         # 3: 2 reviews (avg 4.50)
+    (3, 2),         # 4: 2 reviews (avg 2.50)
+    (4,),           # 5: 1 review  (avg 4.00)
+    (),             # 6: 0 reviews
+    (),             # 7: 0 reviews
+    (),             # 8: 0 reviews
+    (),             # 9: 0 reviews
+    (),             # 10: 0 reviews
+    (),             # 11: 0 reviews — #12 stays unrated
+)
 
 
 def get_seed_products() -> List[Tuple[int, str, str, float, str, int]]:
@@ -241,15 +319,32 @@ def get_seed_products() -> List[Tuple[int, str, str, float, str, int]]:
     return [(pid, name, cat, price, desc, org) for pid, name, cat, price, desc, org, _ in _RAW_CATALOG]
 
 
-def get_seed_reviews() -> List[Tuple[int, int, float, str, str]]:
-    """Return deterministic (id, product_id, rating, reviewer_name, review_text) synthetic demo notes."""
-    reviews: List[Tuple[int, int, float, str, str]] = []
+def get_seed_reviews() -> List[Tuple[int, int, int, str, str]]:
+    """Return deterministic (id, product_id, rating, reviewer_name, review_text) demo fixtures.
+
+    Distribution across the 168 products: ~25% multi-review, ~25% 1-2 reviews, ~50% unrated.
+    """
+    reviews: List[Tuple[int, int, int, str, str]] = []
     review_id = 1
-    for pid, _, _, _, _, _, ratings in _RAW_CATALOG:
+    for pid, name, category, _, _, _, _ in _RAW_CATALOG:
+        # Rotate non-1/12 offsets slightly across categories while preserving exact 3/3/6 split per aisle.
+        cat_shift = ((pid - 1) // 12) % 3
+        pos_in_cat = (pid - 1) % 12
+        if pid == 1:
+            ratings = (5, 5, 5, 4)
+        elif pid == 12:
+            ratings = ()
+        else:
+            offset = (pos_in_cat + cat_shift) % 12
+            # Keep #1 and #12 slots deterministic in category 0 even with shift
+            if pid <= 12:
+                offset = pos_in_cat
+            ratings = _VARIED_PROFILES_BY_OFFSET[offset]
+
         for idx, rating in enumerate(ratings):
-            templates = _DEMO_NOTES_BY_SCORE.get(rating, _DEMO_NOTES_BY_SCORE[4.0])
-            note = f"[Demo note] {templates[(pid + idx) % len(templates)]}"
-            reviewer = f"Demo Panel · Sample #{idx + 1}"
+            templates = _SAMPLE_NOTES[rating]
+            note = templates[(pid + idx) % len(templates)]
+            reviewer = _DEMO_REVIEWER_NAMES[(pid * 7 + idx * 13) % len(_DEMO_REVIEWER_NAMES)]
             reviews.append((review_id, pid, rating, reviewer, note))
             review_id += 1
     return reviews

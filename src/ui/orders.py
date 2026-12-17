@@ -1,4 +1,4 @@
-"""Orders dashboard, history, receipt cards, and empty state for Verdant Pantry."""
+"""Orders dashboard, history, multi-item receipt cards, and empty state for Verdant Pantry."""
 
 import html
 from typing import Any
@@ -20,8 +20,10 @@ def _format_timestamp(ts: str | None) -> str:
 
 def _render_dashboard(orders: list[dict[str, Any]]) -> None:
     total_orders = len(orders)
-    total_items = len(orders)
-    total_spent = round(sum(float(o["price"]) for o in orders), 2)
+    total_items = sum(
+        sum(int(item["quantity"]) for item in o.get("items", [])) for o in orders
+    )
+    total_spent = round(sum(float(o["total_amount"]) for o in orders), 2)
     latest_ts = _format_timestamp(orders[0]["ordered_at"]) if orders else "No orders yet"
 
     st.markdown(
@@ -55,8 +57,8 @@ def _render_empty_state() -> None:
         <div class="vp-empty-orders">
             <h3 class="vp-empty-orders-title">Your order history is empty</h3>
             <p class="vp-empty-orders-sub">
-                Browse the pantry catalog to place a quick order, or ask the AI concierge
-                to recommend items and check out for you.
+                Browse the pantry catalog to add items to your cart, or ask Verdant
+                to recommend items and preview an order for you.
             </p>
         </div>
         """,
@@ -74,7 +76,7 @@ def _render_empty_state() -> None:
         )
     with btn_c2:
         st.button(
-            "Ask Concierge",
+            "Ask Verdant",
             key="orders_empty_ask_concierge",
             use_container_width=True,
             on_click=_go_to_view,
@@ -83,21 +85,46 @@ def _render_empty_state() -> None:
 
 
 def _build_receipt_html(order: dict[str, Any]) -> str:
-    """Build compact, safely escaped receipt HTML without blank lines or 4-space indents."""
-    category = order.get("category")
-    category_html = (
-        f'<span class="vp-cat-tag">{html.escape(category.replace("-", " ").title())}</span>'
-        if category
-        else ""
-    )
-    organic_html = (
-        '<span class="vp-badge-organic">Organic</span>'
-        if order.get("is_organic")
-        else ""
-    )
+    """Build compact, safely escaped multi-item receipt HTML without blank lines or 4-space indents."""
     order_time = html.escape(_format_timestamp(order["ordered_at"]))
-    product_name = html.escape(order["product_name"])
-    price_str = html.escape(format_inr(order["price"]))
+    total_str = html.escape(format_inr(order["total_amount"]))
+
+    lines_html: list[str] = []
+    for item in order.get("items", []):
+        category = item.get("category")
+        category_html = (
+            f'<span class="vp-cat-tag">{html.escape(category.replace("-", " ").title())}</span>'
+            if category
+            else ""
+        )
+        organic_html = (
+            '<span class="vp-badge-organic">Organic</span>'
+            if item.get("is_organic")
+            else ""
+        )
+        product_name = html.escape(item["product_name"])
+        qty = int(item["quantity"])
+        unit_str = html.escape(format_inr(item["unit_price"]))
+        subtotal_str = html.escape(format_inr(item["subtotal"]))
+        price_display = (
+            f"{subtotal_str} ({unit_str} ea)" if qty > 1 else subtotal_str
+        )
+
+        lines_html.extend(
+            [
+                '<div class="vp-receipt-line">',
+                "<div>",
+                f'<div class="vp-receipt-item-name">{qty} &times; {product_name}</div>',
+                '<div class="vp-receipt-item-meta">',
+                f'<span class="vp-card-id">Item #{int(item["product_id"]):02d}</span>',
+                category_html,
+                organic_html,
+                "</div>",
+                "</div>",
+                f'<div class="vp-receipt-line-price">{price_display}</div>',
+                "</div>",
+            ]
+        )
 
     return "".join(
         [
@@ -105,26 +132,16 @@ def _build_receipt_html(order: dict[str, Any]) -> str:
             '<div class="vp-receipt-head">',
             "<div>",
             '<div class="vp-receipt-brand">Verdant Pantry Receipt</div>',
-            f'<div class="vp-receipt-num">Order #{order["id"]:02d}</div>',
+            f'<div class="vp-receipt-num">Order #{int(order["id"]):02d}</div>',
             "</div>",
             f'<div class="vp-receipt-time">{order_time}</div>',
             "</div>",
             '<div class="vp-receipt-body">',
-            '<div class="vp-receipt-line">',
-            "<div>",
-            f'<div class="vp-receipt-item-name">1 &times; {product_name}</div>',
-            '<div class="vp-receipt-item-meta">',
-            f'<span class="vp-card-id">Item #{order["product_id"]:02d}</span>',
-            category_html,
-            organic_html,
-            "</div>",
-            "</div>",
-            f'<div class="vp-receipt-line-price">{price_str}</div>',
-            "</div>",
+            *lines_html,
             "</div>",
             '<div class="vp-receipt-foot">',
             '<span class="vp-receipt-total-label">Order Total</span>',
-            f'<span class="vp-receipt-total-val">{price_str}</span>',
+            f'<span class="vp-receipt-total-val">{total_str}</span>',
             "</div>",
             "</div>",
         ]
@@ -143,7 +160,7 @@ def render_orders_view() -> None:
             <div>
                 <h2 class="vp-catalog-title">Orders &amp; Receipts</h2>
                 <p class="vp-catalog-sub">
-                    Every purchase placed through the AI Concierge or Quick Order, persisted in SQLite.
+                    Every confirmed purchase from Verdant or Catalog checkout, persisted in SQLite.
                 </p>
             </div>
         </div>

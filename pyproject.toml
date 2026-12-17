@@ -1,7 +1,7 @@
 [project]
 name = "verdant-pantry"
 version = "0.1.0"
-description = "AI-powered organic grocery discovery and shopping concierge built with LangChain, GroqCloud, SQLite, and Streamlit."
+description = "AI-powered organic grocery discovery and shopping assistant (Verdant) built with LangChain, GroqCloud, SQLite, and Streamlit."
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [

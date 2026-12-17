@@ -42,12 +42,20 @@ class TestToolsAndAgent(unittest.TestCase):
 
     def test_search_products_always_returns_non_empty_json_string(self) -> None:
         ok_raw = tools.search_products.invoke(
-            {"keyword": "honey", "organic_only": True, "max_price": 500, "min_rating": 4.5}
+            {"keyword": "honey", "organic_only": True, "max_price": 500}
         )
         self.assertIsInstance(ok_raw, str)
         self.assertTrue(len(ok_raw) > 0)
         ok_data = json.loads(ok_raw)
         self.assertGreaterEqual(ok_data["count"], 3)
+
+        # With demo reviews enabled, #1 (4.75) and any matching 4.5+ honey are returned
+        rated_raw = tools.search_products.invoke(
+            {"keyword": "honey", "organic_only": True, "max_price": 500, "min_rating": 4.5}
+        )
+        rated_data = json.loads(rated_raw)
+        self.assertGreaterEqual(rated_data["count"], 1)
+        self.assertTrue(any(p["id"] == 1 for p in rated_data["products"]))
 
         empty_raw = tools.search_products.invoke({"keyword": "unrefined", "category": "oil"})
         self.assertIsInstance(empty_raw, str)
@@ -157,32 +165,36 @@ class TestToolsAndAgent(unittest.TestCase):
             ag = agent_mod.build_agent()
 
             # 1. Exact failing query: "Find organic oil under ₹1"
-            r_under_1 = agent_mod.chat(
-                ag, [{"role": "user", "content": "Find organic oil under ₹1"}]
-            )
-            self.assertIsInstance(r_under_1, str)
-            self.assertTrue(len(r_under_1.strip()) > 0)
+            try:
+                # 1. Exact failing query: "Find organic oil under ₹1"
+                r_under_1 = agent_mod.chat(
+                    ag, [{"role": "user", "content": "Find organic oil under ₹1"}]
+                )
+                self.assertIsInstance(r_under_1, str)
+                self.assertTrue(len(r_under_1.strip()) > 0)
 
-            # 2. "Give me unrefined organic oil" (zero-match or broadened search without 400 error)
-            r_unrefined = agent_mod.chat(
-                ag, [{"role": "user", "content": "Give me unrefined organic oil"}]
-            )
-            self.assertIsInstance(r_unrefined, str)
-            self.assertTrue(len(r_unrefined.strip()) > 0)
-            self.assertNotIn("BadRequestError", r_unrefined)
+                # 2. "Give me unrefined organic oil" (zero-match or broadened search without 400 error)
+                r_unrefined = agent_mod.chat(
+                    ag, [{"role": "user", "content": "Give me unrefined organic oil"}]
+                )
+                self.assertIsInstance(r_unrefined, str)
+                self.assertTrue(len(r_unrefined.strip()) > 0)
+                self.assertNotIn("BadRequestError", r_unrefined)
 
-            # 3. Successful search + multi-turn contextual order
-            convo = [
-                {"role": "user", "content": "Find organic honey under ₹500 with 4.5+ rating"}
-            ]
-            r_search = agent_mod.chat(ag, convo)
-            self.assertIn("₹", r_search)
-            convo.append({"role": "assistant", "content": r_search})
-            convo.append({"role": "user", "content": "Order the first one"})
-            r_order = agent_mod.chat(ag, convo)
-            self.assertIn("₹", r_order)
+                # 3. Successful search + multi-turn HITL cart/preview (no direct checkout bypass)
+                convo = [
+                    {"role": "user", "content": "Find organic honey under ₹500 with 4.5+ rating"}
+                ]
+                r_search = agent_mod.chat(ag, convo, session_id="live-test-session")
+                self.assertIn("₹", r_search)
+                convo.append({"role": "assistant", "content": r_search})
+                convo.append({"role": "user", "content": "Add the first one to my cart and preview the order"})
+                r_preview = agent_mod.chat(ag, convo, session_id="live-test-session")
+                self.assertIn("₹", r_preview)
 
-            self.assertGreaterEqual(len(observed_tool_dicts), 3)
+                self.assertGreaterEqual(len(observed_tool_dicts), 3)
+            except agent_mod.GroqRateLimitError as exc:
+                self.skipTest(f"Live Groq rate limit active: {exc}")
         finally:
             groq_models.ChatGroq._generate = orig_gen
 

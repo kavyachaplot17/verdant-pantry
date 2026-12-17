@@ -20,8 +20,8 @@ This project originally started from the public Codebasics AI Shopping Agent exa
 
 ## Schema & Order Preservation
 
-- The SQLite schema (`products`, `reviews`, `orders`) is preserved unchanged.
-- Seeding uses deterministic primary keys (`id`) and `ON CONFLICT(id) DO UPDATE` upserts for `products` and `reviews` without `DELETE` or `REPLACE` statements on `products` or `orders`, ensuring repeated runs of `python -m src.setup_db` are idempotent and never alter or delete user records in `orders`.
+- The SQLite schema includes `products` (with simulated `stock_quantity`), `reviews`, `sessions`, `cart_items`, `order_previews`, `orders`, `order_items`, `tool_logs`, and `chat_messages`.
+- Seeding uses deterministic primary keys (`id`) and `ON CONFLICT(id) DO UPDATE` upserts for `products` and `reviews` without resetting existing `stock_quantity` values or deleting `orders` / `order_items`. Legacy single-item `orders` rows are migrated safely into `orders` + `order_items` on initialization.
 
 ## Third-Party Dependencies & Attribution Notice
 

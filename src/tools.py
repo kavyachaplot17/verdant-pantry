@@ -1,19 +1,34 @@
-"""LangChain shopping tools for Verdant Pantry catalog search and order placement."""
+"""LangChain shopping tools and atomic checkout helpers for Verdant Pantry."""
 
 from contextlib import closing
 import json
 import sqlite3
 from typing import Any, Optional
+import uuid
 
 from langchain_core.tools import tool
+from pydantic import ValidationError
 
+from src import checkout
+from src.catalog_lookup import normalize_text, resolve_product_match
 from src.reviews_api import get_ratings_for_products
-from src.setup_db import DB_PATH
+from src.schemas import (
+    CartAddInput,
+    DirectOrderInput,
+    ProductSearchInput,
+    format_validation_error,
+)
+import src.setup_db as setup_db
+
+DB_PATH = setup_db.DB_PATH
 
 
 def _open_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    # Respect either tools.DB_PATH or setup_db.DB_PATH if tests override one of them.
+    db_path = DB_PATH if DB_PATH != setup_db.DB_PATH and DB_PATH else setup_db.DB_PATH
+    conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -31,7 +46,7 @@ def search_products(
     organic_only: bool = False,
     min_rating: Optional[float] = None,
 ) -> str:
-    """Search the Verdant Pantry catalog in INR.
+    """Search the Verdant Pantry catalog in INR with stock availability.
 
     Args:
         keyword: Product type or name term (e.g. "honey", "turmeric", "coffee").
@@ -45,53 +60,63 @@ def search_products(
 
     Returns:
         JSON string containing count and matching products sorted by highest rating
-        then lowest price, or a clear non-empty status/error message.
+        then lowest price, including stock_quantity and in_stock status.
     """
     try:
-        if min_price is not None and max_price is not None and float(min_price) > float(max_price):
-            return _to_tool_json(
-                {
-                    "count": 0,
-                    "products": [],
-                    "message": "min_price cannot be greater than max_price.",
-                }
-            )
-        if min_rating is not None and (float(min_rating) < 0 or float(min_rating) > 5):
-            return _to_tool_json(
-                {
-                    "count": 0,
-                    "products": [],
-                    "message": "min_rating must be between 0 and 5.",
-                }
-            )
+        validated = ProductSearchInput(
+            keyword=keyword,
+            category=category,
+            max_price=max_price,
+            min_price=min_price,
+            organic_only=organic_only,
+            min_rating=min_rating,
+        )
+    except ValidationError as exc:
+        err_payload = format_validation_error(exc)
+        return _to_tool_json(
+            {"count": 0, "products": [], "message": err_payload["error"], **err_payload}
+        )
 
+    try:
         clauses: list[str] = []
         params: list[Any] = []
 
-        if keyword and keyword.strip():
-            pattern = f"%{keyword.strip()}%"
-            clauses.append("(name LIKE ? OR category LIKE ?)")
-            params.extend([pattern, pattern])
-        if category and category.strip():
+        if validated.category and validated.category.strip():
             clauses.append("LOWER(category) = LOWER(?)")
-            params.append(category.strip())
-        if max_price is not None:
+            params.append(validated.category.strip())
+        if validated.max_price is not None:
             clauses.append("price <= ?")
-            params.append(float(max_price))
-        if min_price is not None:
+            params.append(float(validated.max_price))
+        if validated.min_price is not None:
             clauses.append("price >= ?")
-            params.append(float(min_price))
-        if organic_only:
+            params.append(float(validated.min_price))
+        if validated.organic_only:
             clauses.append("is_organic = 1")
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         query = (
-            "SELECT id, name, category, price, description, is_organic "
+            "SELECT id, name, category, price, description, is_organic, stock_quantity "
             f"FROM products {where_sql}"
         )
 
         with closing(_open_connection()) as conn:
             candidates = [dict(row) for row in conn.execute(query, params).fetchall()]
+
+        if validated.keyword and validated.keyword.strip():
+            kw_norm = normalize_text(validated.keyword)
+            kw_tokens = set(kw_norm.split())
+            filtered_candidates: list[dict[str, Any]] = []
+            for row in candidates:
+                name_norm = normalize_text(row["name"])
+                cat_norm = normalize_text(row["category"] or "")
+                haystack_tokens = set(name_norm.split()) | set(cat_norm.split())
+                if (
+                    kw_norm in name_norm
+                    or kw_norm in cat_norm
+                    or (kw_tokens and kw_tokens.issubset(haystack_tokens))
+                ):
+                    filtered_candidates.append(row)
+            candidates = filtered_candidates
 
         if not candidates:
             return _to_tool_json(
@@ -113,9 +138,10 @@ def search_products(
             avg_rating = float(rating_info.get("average_rating", 0.0))
             rev_count = int(rating_info.get("review_count", 0))
 
-            if min_rating is not None and avg_rating < float(min_rating):
+            if validated.min_rating is not None and avg_rating < float(validated.min_rating):
                 continue
 
+            stock = int(item.get("stock_quantity", 0))
             matched.append(
                 {
                     "id": int(item["id"]),
@@ -124,6 +150,8 @@ def search_products(
                     "price": float(item["price"]),
                     "description": item["description"],
                     "is_organic": bool(item["is_organic"]),
+                    "stock_quantity": stock,
+                    "in_stock": stock > 0,
                     "average_rating": avg_rating,
                     "review_count": rev_count,
                 }
@@ -140,7 +168,7 @@ def search_products(
 
         matched.sort(key=lambda item: (-item["average_rating"], item["price"], item["id"]))
         return _to_tool_json({"count": len(matched), "products": matched})
-    except (sqlite3.Error, ValueError, TypeError) as exc:
+    except sqlite3.Error as exc:
         return _to_tool_json(
             {
                 "count": 0,
@@ -159,75 +187,272 @@ def search_products(
 
 
 @tool
-def place_order(product_ids: list[int]) -> str:
-    """Place an atomic order for one or more products by their integer product IDs.
+def add_to_cart(
+    product_id: Optional[int] = None,
+    product_name: Optional[str] = None,
+    quantity: int = 1,
+    session_id: str = "default-session",
+) -> str:
+    """Add 1 to 20 units of a product to the active shopping cart.
 
-    Pass all requested product IDs in a single call. Rejects the entire request if
-    any product ID is invalid or missing.
+    Provide either `product_id` (preferred if known) or `product_name` (exact,
+    partial, or natural-language name to resolve against SQLite).
+    Does NOT accept prices or discounts; prices are fetched from SQLite.
     """
     try:
-        if not product_ids:
-            return _to_tool_json({"success": False, "error": "No product IDs were provided."})
+        validated = CartAddInput(
+            session_id=session_id,
+            product_id=product_id,
+            product_name=product_name,
+            quantity=quantity,
+        )
+    except ValidationError as exc:
+        return _to_tool_json(format_validation_error(exc))
 
-        normalized_ids: list[int] = []
-        for pid in product_ids:
-            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+    resolved_id = validated.product_id
+    if resolved_id is None and validated.product_name:
+        db_path = DB_PATH if DB_PATH != setup_db.DB_PATH and DB_PATH else setup_db.DB_PATH
+        resolution = resolve_product_match(validated.product_name, db_path=db_path)
+        status = resolution["status"]
+        if status in {"exact", "unique_match"}:
+            resolved_id = resolution["product"]["id"]
+        elif status == "ambiguous":
+            return _to_tool_json(
+                {
+                    "success": False,
+                    "ambiguous": True,
+                    "error": resolution["message"],
+                    "candidates": resolution["candidates"],
+                }
+            )
+        else:
+            return _to_tool_json(
+                {
+                    "success": False,
+                    "not_found": True,
+                    "error": resolution["message"],
+                    "alternatives": resolution.get("alternatives", []),
+                }
+            )
+
+    result = checkout.add_to_cart(validated.session_id, int(resolved_id), validated.quantity)
+    if result.get("success"):
+        added_item = next(
+            (i for i in result.get("items", []) if i["product_id"] == int(resolved_id)),
+            None,
+        )
+        if added_item:
+            result["resolved_product"] = {
+                "id": added_item["product_id"],
+                "name": added_item["product_name"],
+                "unit_price": added_item["unit_price"],
+                "quantity_added": validated.quantity,
+            }
+    return _to_tool_json(result)
+
+
+@tool
+def view_cart(session_id: str = "default-session") -> str:
+    """View all items, quantities, authoritative INR prices, and total in the current cart."""
+    return _to_tool_json(checkout.get_cart(session_id))
+
+
+@tool
+def update_cart_item(
+    product_id: int,
+    quantity: int,
+    session_id: str = "default-session",
+) -> str:
+    """Update quantity (1-20) for an item in the cart, or pass quantity=0 to remove it."""
+    return _to_tool_json(checkout.update_cart_item(session_id, product_id, quantity))
+
+
+@tool
+def preview_order(session_id: str = "default-session") -> str:
+    """Generate a non-destructive order preview from the current cart.
+
+    Checks stock availability and calculates authoritative INR subtotals and total.
+    Does NOT deduct stock and does NOT place an order; the user must click
+    'Confirm Purchase' in the UI to execute checkout.
+    """
+    return _to_tool_json(checkout.preview_order(session_id))
+
+
+@tool
+def place_order(
+    product_ids: list[int],
+    session_id: str = "direct-session",
+    idempotency_key: Optional[str] = None,
+) -> str:
+    """Atomically place an order for product IDs (direct backend helper, not exposed to LLM)."""
+    try:
+        validated = DirectOrderInput(
+            product_ids=product_ids,
+            session_id=session_id,
+            idempotency_key=idempotency_key,
+        )
+    except ValidationError as exc:
+        return _to_tool_json(format_validation_error(exc))
+
+    idem_key = validated.idempotency_key or str(uuid.uuid4())
+    db_path = DB_PATH if DB_PATH != setup_db.DB_PATH and DB_PATH else setup_db.DB_PATH
+    conn: Optional[sqlite3.Connection] = None
+
+    try:
+        conn = sqlite3.connect(db_path, isolation_level=None, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("BEGIN IMMEDIATE")
+
+        existing = conn.execute(
+            "SELECT id, session_id, idempotency_key, total_amount, status, created_at FROM orders WHERE idempotency_key = ?",
+            (idem_key,),
+        ).fetchone()
+        if existing is not None:
+            items = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, order_id, product_id, product_name, unit_price, quantity, subtotal FROM order_items WHERE order_id = ?",
+                    (existing["id"],),
+                ).fetchall()
+            ]
+            conn.execute("ROLLBACK")
+            return _to_tool_json(
+                {
+                    "success": True,
+                    "idempotent_replay": True,
+                    "orders": items,
+                    "order": {**dict(existing), "items": items},
+                    "total": float(existing["total_amount"]),
+                }
+            )
+
+        conn.execute(
+            "INSERT INTO sessions (session_id) VALUES (?) ON CONFLICT(session_id) DO UPDATE SET updated_at = datetime('now')",
+            (validated.session_id,),
+        )
+
+        # Group repeated product IDs into quantities while validating stock & price from SQLite.
+        qty_by_pid: dict[int, int] = {}
+        for pid in validated.product_ids:
+            qty_by_pid[pid] = qty_by_pid.get(pid, 0) + 1
+
+        unique_ids = list(qty_by_pid.keys())
+        placeholders = ", ".join("?" for _ in unique_ids)
+        rows = conn.execute(
+            f"SELECT id, name, price, stock_quantity FROM products WHERE id IN ({placeholders})",
+            unique_ids,
+        ).fetchall()
+        products_by_id = {int(r["id"]): r for r in rows}
+
+        missing = [pid for pid in unique_ids if pid not in products_by_id]
+        if missing:
+            conn.execute("ROLLBACK")
+            return _to_tool_json(
+                {
+                    "success": False,
+                    "error": f"No product with id {missing[0]}. Nothing was ordered.",
+                }
+            )
+
+        lines: list[dict[str, Any]] = []
+        for pid, qty in qty_by_pid.items():
+            if qty > 20:
+                conn.execute("ROLLBACK")
                 return _to_tool_json(
                     {
                         "success": False,
-                        "error": f"Invalid product ID: {pid}. Nothing was ordered.",
+                        "error": f"Quantity {qty} exceeds max 20 units per item.",
                     }
                 )
-            normalized_ids.append(pid)
+            prod = products_by_id[pid]
+            if int(prod["stock_quantity"]) < qty:
+                conn.execute("ROLLBACK")
+                return _to_tool_json(
+                    {
+                        "success": False,
+                        "error": f"Insufficient stock for {prod['name']}: requested {qty}, available {prod['stock_quantity']}.",
+                    }
+                )
+            unit_price = float(prod["price"])
+            lines.append(
+                {
+                    "product_id": pid,
+                    "product_name": prod["name"],
+                    "unit_price": unit_price,
+                    "quantity": qty,
+                    "subtotal": round(unit_price * qty, 2),
+                }
+            )
 
-        with closing(_open_connection()) as conn:
-            with conn:
-                unique_ids = list(dict.fromkeys(normalized_ids))
-                placeholders = ", ".join("?" for _ in unique_ids)
-                catalog_rows = conn.execute(
-                    f"SELECT id, name, price FROM products WHERE id IN ({placeholders})",
-                    unique_ids,
-                ).fetchall()
-                products_by_id = {int(row["id"]): row for row in catalog_rows}
+        total_inr = round(sum(line["subtotal"] for line in lines), 2)
 
-                missing_ids = [pid for pid in normalized_ids if pid not in products_by_id]
-                if missing_ids:
-                    return _to_tool_json(
-                        {
-                            "success": False,
-                            "error": f"No product with id {missing_ids[0]}. Nothing was ordered.",
-                        }
-                    )
+        for line in lines:
+            cur = conn.execute(
+                "UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ? AND stock_quantity >= ?",
+                (line["quantity"], line["product_id"], line["quantity"]),
+            )
+            if cur.rowcount != 1:
+                conn.execute("ROLLBACK")
+                return _to_tool_json(
+                    {"success": False, "error": f"Concurrent stock conflict for {line['product_name']}."}
+                )
 
-                created_orders: list[dict[str, Any]] = []
-                for pid in normalized_ids:
-                    product = products_by_id[pid]
-                    cursor = conn.execute(
-                        "INSERT INTO orders (product_id, product_name, price) VALUES (?, ?, ?)",
-                        (int(product["id"]), product["name"], float(product["price"])),
-                    )
-                    inserted = conn.execute(
-                        "SELECT id, product_id, product_name, price, ordered_at FROM orders WHERE id = ?",
-                        (cursor.lastrowid,),
+        ord_cur = conn.execute(
+            "INSERT INTO orders (session_id, idempotency_key, total_amount, status) VALUES (?, ?, ?, 'confirmed')",
+            (validated.session_id, idem_key, total_inr),
+        )
+        order_id = int(ord_cur.lastrowid)
+
+        created_items: list[dict[str, Any]] = []
+        for line in lines:
+            item_cur = conn.execute(
+                "INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    order_id,
+                    line["product_id"],
+                    line["product_name"],
+                    line["unit_price"],
+                    line["quantity"],
+                    line["subtotal"],
+                ),
+            )
+            created_items.append(
+                dict(
+                    conn.execute(
+                        "SELECT id, order_id, product_id, product_name, unit_price, quantity, subtotal FROM order_items WHERE id = ?",
+                        (item_cur.lastrowid,),
                     ).fetchone()
-                    created_orders.append(dict(inserted))
+                )
+            )
 
-        total_inr = round(sum(float(order["price"]) for order in created_orders), 2)
+        conn.execute("COMMIT")
+        order_row = dict(
+            conn.execute(
+                "SELECT id, session_id, idempotency_key, total_amount, status, created_at FROM orders WHERE id = ?",
+                (order_id,),
+            ).fetchone()
+        )
         return _to_tool_json(
             {
                 "success": True,
-                "orders": created_orders,
+                "idempotent_replay": False,
+                "orders": created_items,
+                "order": {**order_row, "items": created_items},
                 "total": total_inr,
             }
         )
     except sqlite3.Error as exc:
-        return _to_tool_json(
-            {"success": False, "error": f"Database error while placing order: {exc}"}
-        )
-    except Exception as exc:
-        return _to_tool_json(
-            {"success": False, "error": f"Unexpected error while placing order: {exc}"}
-        )
+        if conn is not None:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        return _to_tool_json({"success": False, "error": f"Database error while placing order: {exc}"})
+    finally:
+        if conn is not None:
+            conn.close()
 
 
-TOOLS = [search_products, place_order]
+# Human-in-the-loop toolset exposed to the LangChain agent (no direct checkout bypass).
+TOOLS = [search_products, add_to_cart, view_cart, update_cart_item, preview_order]

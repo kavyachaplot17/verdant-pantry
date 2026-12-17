@@ -174,6 +174,12 @@ h1, h2, h3, .vp-serif {
     flex-wrap: wrap;
 }
 
+.vp-wordmark-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+}
+
 .vp-wordmark {
     font-family: 'Fraunces', Georgia, serif;
     font-size: 1.75rem;
@@ -187,8 +193,17 @@ h1, h2, h3, .vp-serif {
 }
 
 .vp-header-sub {
-    font-size: 0.85rem;
+    font-size: 0.86rem;
     color: var(--vp-muted);
+}
+
+.vp-footer {
+    margin-top: 2.25rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--vp-border);
+    font-size: 0.78rem;
+    color: var(--vp-muted);
+    text-align: center;
 }
 
 /* Segmented Control Navigation */
@@ -236,7 +251,33 @@ h1, h2, h3, .vp-serif {
     color: var(--vp-sage) !important;
 }
 
-/* Concierge Hero Landing */
+/* Top Navigation Buttons — prevent label ellipsis/clipping */
+[class*="st-key-nav_btn_"] button {
+    padding-left: 0.65rem !important;
+    padding-right: 0.65rem !important;
+    white-space: nowrap !important;
+    min-width: fit-content !important;
+}
+
+[class*="st-key-nav_btn_"] button p,
+[class*="st-key-nav_btn_"] button [data-testid="stMarkdownContainer"] {
+    white-space: nowrap !important;
+    overflow: visible !important;
+    text-overflow: unset !important;
+}
+
+/* Non-editable Selectbox Dropdowns: hide text caret and I-beam cursor */
+[data-testid="stSelectbox"] [data-baseweb="select"],
+[data-testid="stSelectbox"] [data-baseweb="select"] * {
+    cursor: pointer !important;
+}
+
+[data-testid="stSelectbox"] [data-baseweb="select"] input {
+    caret-color: transparent !important;
+    cursor: pointer !important;
+}
+
+/* Ask Verdant Hero Landing */
 .vp-hero-card {
     background: var(--vp-surface);
     border: 1px solid var(--vp-border);
@@ -796,6 +837,141 @@ h1, h2, h3, .vp-serif {
     padding: 2.2rem 1.5rem;
     text-align: center;
     color: var(--vp-muted);
+}
+
+/* Order Preview Line Items (Responsive, Unclipped Wrapping) */
+.vp-preview-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.6rem 0;
+    border-top: 1px solid var(--vp-border);
+}
+
+.vp-preview-item-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.vp-preview-item-name {
+    font-weight: 600;
+    font-size: 0.88rem;
+    color: var(--vp-ink);
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+
+.vp-preview-item-meta {
+    font-size: 0.75rem;
+    color: var(--vp-muted);
+    margin-top: 0.2rem;
+    line-height: 1.35;
+}
+
+.vp-preview-item-subtotal {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--vp-sage);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.vp-preview-total-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-top: 0.35rem;
+    padding: 0.65rem 0 0.25rem 0;
+    border-top: 1px dashed var(--vp-border);
+    font-weight: 600;
+    font-size: 0.94rem;
+    color: var(--vp-ink);
+}
+
+/* Product Reviews & Star Distribution */
+.vp-rev-summary {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+}
+
+.vp-rev-avg {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--vp-ink);
+}
+
+.vp-dist-wrap {
+    margin-bottom: 0.6rem;
+}
+
+.vp-dist-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.72rem;
+    color: var(--vp-muted);
+    margin: 0.16rem 0;
+}
+
+.vp-dist-label {
+    width: 28px;
+    font-variant-numeric: tabular-nums;
+}
+
+.vp-dist-bar-bg {
+    flex: 1;
+    height: 6px;
+    background: var(--vp-oat);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.vp-dist-bar-fill {
+    height: 100%;
+    background: var(--vp-amber);
+    border-radius: 999px;
+}
+
+.vp-dist-count {
+    width: 20px;
+    text-align: right;
+    font-family: 'JetBrains Mono', monospace;
+}
+
+.vp-badge-sample {
+    display: inline-block;
+    background: var(--vp-oat);
+    color: var(--vp-muted);
+    padding: 0.08rem 0.42rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    margin-left: 0.35rem;
+}
+
+.vp-badge-verified {
+    display: inline-block;
+    background: var(--vp-sage-tint);
+    color: var(--vp-sage);
+    padding: 0.08rem 0.42rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    margin-left: 0.35rem;
+}
+
+.vp-rev-date {
+    font-size: 0.7rem;
+    color: var(--vp-muted);
+    margin-bottom: 0.2rem;
 }
 </style>
 """
